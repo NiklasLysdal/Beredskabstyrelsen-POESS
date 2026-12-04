@@ -46,9 +46,10 @@ def resolve_stream_target(base_url, event):
             "humidity": int(event["humidity"]),
         }
     if "wind_direction" in event:
-        return f"{root}/wind", f"wind_direction={event['wind_direction']}", {
+        direction = float(event["wind_direction"]) % 360.0
+        return f"{root}/wind", f"wind_direction={direction:g} deg", {
             "incident_id": event["incident_id"],
-            "wind_direction": str(event["wind_direction"]),
+            "wind_direction": direction,
         }
 
     action = event["action"]
@@ -84,6 +85,16 @@ def load_events(path, validate_actions=True):
 
         is_sensor = any(k in event for k in ("humidity", "wind_direction"))
         if is_sensor:
+            if "wind_direction" in event:
+                wd = event["wind_direction"]
+                if isinstance(wd, bool) or not isinstance(wd, (int, float)):
+                    raise ValueError(
+                        f"Event {index} 'wind_direction' must be a numeric azimuth in degrees (0-360), got {wd!r}"
+                    )
+                if not (0 <= wd <= 360):
+                    raise ValueError(
+                        f"Event {index} 'wind_direction' must be between 0 and 360 degrees, got {wd}"
+                    )
             continue
 
         action = event.get("action")

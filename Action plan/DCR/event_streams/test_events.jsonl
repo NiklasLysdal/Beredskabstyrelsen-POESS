@@ -11,8 +11,8 @@
 {"incident_id":"incident-001","action":"DrawUnitsOnMap"}
 {"incident_id":"incident-001","action":"SetupSensors"}
 {"incident_id":"incident-001","humidity":22}
-{"incident_id":"incident-001","wind_direction":"N"}
-{"incident_id":"incident-001","wind_direction":"N"}
+{"incident_id":"incident-001","wind_direction":355}
+{"incident_id":"incident-001","wind_direction":5}
 {"incident_id":"incident-001","action":"ChooseAttackMethod"}
 {"incident_id":"incident-001","action":"InitiateDirectAttack"}
 {"incident_id":"incident-002","action":"ArriveOnScene"}
@@ -70,9 +70,9 @@
 {"incident_id":"incident-004","action":"EstablishEscapeRoutes"}
 {"incident_id":"incident-004","action":"DrawUnitsOnMap"}
 {"incident_id":"incident-004","action":"SetupSensors"}
-{"incident_id":"incident-004","wind_direction":"N"}
-{"incident_id":"incident-004","wind_direction":"N"}
-{"incident_id":"incident-004","wind_direction":"E"}
+{"incident_id":"incident-004","wind_direction":10}
+{"incident_id":"incident-004","wind_direction":35}
+{"incident_id":"incident-004","wind_direction":65}
 {"incident_id":"incident-004","action":"DefineMMI"}
 {"incident_id":"incident-004","action":"ConductRiskAssessment"}
 {"incident_id":"incident-004","action":"EstablishLookouts"}

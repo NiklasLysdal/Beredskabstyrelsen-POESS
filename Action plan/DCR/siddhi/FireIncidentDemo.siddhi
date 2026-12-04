@@ -20,13 +20,13 @@ define stream ActorStream(incident_id string, action string, value string);
 )
 define stream HumidityStream(incident_id string, humidity int);
 
-/* Wind sensor */
+/* Wind sensor (azimuth in degrees clockwise from North, 0-359) */
 @source(
     type='http',
     receiver.url="http://0.0.0.0:7071/wind",
     @map(type='json')
 )
-define stream WindStream(incident_id string, wind_direction string);
+define stream WindStream(incident_id string, wind_direction double);
 
 /* Middleman callback */
 @source(
@@ -53,6 +53,24 @@ define stream MiddlemanStream(
 define table IncidentCases(
     incident_id string,
     case_id string
+);
+
+@primaryKey('incident_id')
+define table WindBaseline(
+    incident_id string,
+    baseline_direction double
+);
+
+define stream WindWithBaseline(
+    incident_id string,
+    wind_direction double,
+    baseline_direction double
+);
+
+define stream WindDelta(
+    incident_id string,
+    wind_direction double,
+    cw_diff double
 );
 
 define stream CepDetectedEvents(
@@ -129,13 +147,42 @@ begin
     insert into CepDetectedEvents;
 end;
 
-/* consecutive different wind directions. */
-partition with (incident_id of WindStream)
-begin
-    from every e1=WindStream, e2=WindStream[wind_direction != e1.wind_direction]
-    select e2.incident_id, "ChangeInWindDirection" as action, e2.wind_direction as value
-    insert into CepDetectedEvents;
-end;
+/* wind direction: per-incident baseline in azimuth degrees (0-360), threshold >= 45 deg */
+from WindStream as W
+left outer join WindBaseline as B
+    on W.incident_id == B.incident_id
+select
+    W.incident_id,
+    ((W.wind_direction % 360.0) + 360.0) % 360.0 as wind_direction,
+    ifThenElse(B.incident_id is null, -1.0, B.baseline_direction) as baseline_direction
+insert into WindWithBaseline;
+
+/* first wind reading for an incident sets the initial baseline */
+from WindWithBaseline[baseline_direction < 0.0]
+select incident_id, wind_direction as baseline_direction
+update or insert into WindBaseline
+    set WindBaseline.baseline_direction = baseline_direction
+    on WindBaseline.incident_id == incident_id;
+
+/* subsequent readings: compute clockwise angular delta in [0, 360) from baseline */
+from WindWithBaseline[baseline_direction >= 0.0]
+select
+    incident_id,
+    wind_direction,
+    (wind_direction - baseline_direction + 360.0) % 360.0 as cw_diff
+insert into WindDelta;
+
+/* shortest angular shift >= 45 deg iff cw_diff is in [45, 315] */
+from WindDelta[cw_diff >= 45.0 and cw_diff <= 315.0]
+select incident_id, "ChangeInWindDirection" as action, convert(wind_direction, "string") as value
+insert into CepDetectedEvents;
+
+/* update per-incident baseline to the new confirmed wind direction */
+from WindDelta[cw_diff >= 45.0 and cw_diff <= 315.0]
+select incident_id, wind_direction as baseline_direction
+update or insert into WindBaseline
+    set WindBaseline.baseline_direction = baseline_direction
+    on WindBaseline.incident_id == incident_id;
 
 
 /* -----------------------------
