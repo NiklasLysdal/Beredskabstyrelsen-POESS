@@ -1,4 +1,4 @@
-"""Send an ordered event stream to the Siddhi customer input endpoint."""
+"""Replay wildfire fixtures through Siddhi."""
 
 import argparse
 import json
@@ -8,13 +8,6 @@ import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-
-SUPPORTED_ACTIONS = {
-    "PlaceOrder",
-    "ReceiveOrder",
-    "CancelOrder",
-    "PayOrder",
-}
 
 
 def load_events(path):
@@ -30,14 +23,22 @@ def load_events(path):
     if not events:
         raise ValueError("The stream file does not contain any events")
 
-    for index, event in enumerate(events, start=1):
-        if not isinstance(event, dict):
+    for index, fixture in enumerate(events, start=1):
+        if not isinstance(fixture, dict):
             raise ValueError(f"Event {index} must be a JSON object")
-        if not isinstance(event.get("order_id"), str) or not event["order_id"]:
-            raise ValueError(f"Event {index} must have a non-empty string order_id")
-        if event.get("action") not in SUPPORTED_ACTIONS:
-            actions = ", ".join(sorted(SUPPORTED_ACTIONS))
-            raise ValueError(f"Event {index} has an unsupported action; use: {actions}")
+        detection = fixture.get("event")
+        simulation = fixture.get("simulation")
+        if not isinstance(detection, dict) or not isinstance(simulation, dict):
+            raise ValueError(f"Event {index} must have event and simulation objects")
+        detection_id = detection.get("detectionId")
+        if not isinstance(detection_id, str) or not detection_id.strip():
+            raise ValueError(f"Event {index} must have a non-empty event.detectionId")
+        confirmed = simulation.get("fireConfirmed")
+        if not isinstance(confirmed, bool):
+            raise ValueError(f"Event {index} must have a boolean simulation.fireConfirmed")
+        severity = simulation.get("severity")
+        if confirmed and (not isinstance(severity, str) or not severity.strip()):
+            raise ValueError(f"Event {index} must have simulation.severity for a confirmed fire")
 
     return events
 
@@ -62,8 +63,8 @@ def parse_args():
     parser.add_argument("file", type=Path, help="JSON array or JSONL event stream file")
     parser.add_argument(
         "--url",
-        default=os.getenv("SIDDHI_URL", "http://localhost:7071/customer"),
-        help="Siddhi customer endpoint (default: %(default)s)",
+        default=os.getenv("SIDDHI_URL", "http://localhost:7071/wildfire"),
+        help="Siddhi wildfire endpoint (default: %(default)s)",
     )
     parser.add_argument(
         "--delay",
@@ -97,18 +98,16 @@ def main():
     print(f"Loaded {total} event(s) from {args.file}")
 
     for index, event in enumerate(events, start=1):
+        detection_id = event["event"]["detectionId"]
         if args.dry_run:
-            print(f"[{index}/{total}] {event['action']} {event['order_id']}")
+            print(f"[{index}/{total}] {detection_id} {json.dumps(event['simulation'])}")
         else:
             try:
                 status, response = send_event(args.url, event, args.timeout)
             except (HTTPError, URLError, TimeoutError) as error:
                 print(f"[{index}/{total}] failed: {error}", file=sys.stderr)
                 return 1
-            print(
-                f"[{index}/{total}] {event['action']} {event['order_id']} "
-                f"-> HTTP {status} {response}"
-            )
+            print(f"[{index}/{total}] {detection_id} -> HTTP {status} {response}".rstrip())
 
         if index < total and args.delay:
             time.sleep(args.delay)

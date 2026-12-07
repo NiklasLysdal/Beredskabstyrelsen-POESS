@@ -37,31 +37,52 @@ def callback(order_id, case_id, event, payload=None, error=""):
     response = requests.post(SIDDHI_CALLBACK_URL, json=body, timeout=30)
     response.raise_for_status()
 
-async def register_incident_task(incidentId):
-    print(f"Registering incident: {incidentId}", flush=True)
+async def verify_fire_alert_task(incidentId, simulation):
+    confirmed = simulation["fireConfirmed"]
+    decision = "Yes" if confirmed else "No"
+    print(f"[{incidentId}] Verify Fire Alert (simulated operator)", flush=True)
+    print(f"[{incidentId}] Fire Confirmed? {decision}", flush=True)
+    return {"fireConfirmed": confirmed}
+
+
+async def classify_fire_severity_task(incidentId, simulation):
+    severity = simulation["severity"]
+    print(f"[{incidentId}] Classify fire severity (simulated operator): {severity}", flush=True)
+    return {"severity": severity}
+
+
+async def register_incident_task(incidentId, event):
+    latitude = event.get("latitude")
+    longitude = event.get("longitude")
+    location = "location unavailable"
+    if latitude is not None and longitude is not None:
+        location = f"latitude={latitude}, longitude={longitude}"
+    print(f"[{incidentId}] Potential Wildfire Detected ({location})", flush=True)
+    print(f"[{incidentId}] Register Incident", flush=True)
     return {}
 
 
 async def record_false_alarm_task(incidentId):
-    print(f"Recording false alarm: {incidentId}", flush=True)
+    print(f"[{incidentId}] Record false alarm", flush=True)
     return {}
 
 
 async def notify_cep_task(incidentId):
-    print(f"Notifying CEP of false alarm: {incidentId}", flush=True)
+    print(f"[{incidentId}] Notify CEP of false alarm (simulated)", flush=True)
     return {}
 
 
 async def request_increased_monitoring_task(incidentId, severity):
     print(
-        f"Requesting increased monitoring: {incidentId}, severity={severity}",
+        f"[{incidentId}] Request increased monitoring (simulated): severity={severity}",
         flush=True,
     )
     return {}
 
 
-async def print_process_ended_task(incidentId):
-    print(f"Process ended: {incidentId}", flush=True)
+async def print_process_ended_task(incidentId, fireConfirmed):
+    outcome = "Incident verified" if fireConfirmed else "Incident rejected"
+    print(f"[{incidentId}] Process outcome: {outcome}", flush=True)
     return {}
 
 def run_async(coroutine):
@@ -73,7 +94,40 @@ def run_async(coroutine):
 
 async def publish_message(name, order_id, variables):
     await client.publish_message(name, str(order_id), variables)
+    
+@app.post("/wildfire")
+def receive_wildfire():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON object is required"}), 400
 
+    event = data.get("event")
+    simulation = data.get("simulation")
+    if not isinstance(event, dict) or not isinstance(simulation, dict):
+        return jsonify({"error": "event and simulation objects are required"}), 400
+
+    detection_id = event.get("detectionId")
+    if not isinstance(detection_id, str) or not detection_id.strip():
+        return jsonify({"error": "event.detectionId is required"}), 400
+
+    confirmed = simulation.get("fireConfirmed")
+    if not isinstance(confirmed, bool):
+        return jsonify({"error": "simulation.fireConfirmed must be a boolean"}), 400
+
+    severity = simulation.get("severity")
+    if confirmed and (not isinstance(severity, str) or not severity.strip()):
+        return jsonify({"error": "simulation.severity is required for confirmed fires"}), 400
+
+    run_async(publish_message(
+        "PotentialWildfireDetected",
+        detection_id,
+        {
+            "incidentId": detection_id,
+            "event": event,
+            "simulation": simulation,
+        },
+    ))
+    return jsonify({"status": "accepted", "detectionId": detection_id}), 202
 
 @app.post("/place_order")
 def place_order():
@@ -120,11 +174,19 @@ async def deploy_and_work():
     channel = grpc.aio.insecure_channel(ZEEBE_ADDRESS)
     client = ZeebeClient(grpc_channel=channel)
     worker = ZeebeWorker(grpc_channel=channel)
-    worker.task(task_type="register_incident", variables_to_fetch=["incidentId"])(register_incident_task)
+    worker.task(
+        task_type="verify_fire_alert",
+        variables_to_fetch=["incidentId", "simulation"],
+    )(verify_fire_alert_task)
+    worker.task(
+        task_type="classify_fire_severity",
+        variables_to_fetch=["incidentId", "simulation"],
+    )(classify_fire_severity_task)
+    worker.task(task_type="register_incident", variables_to_fetch=["incidentId", "event"])(register_incident_task)
     worker.task(task_type="record_false_alarm", variables_to_fetch=["incidentId"])(record_false_alarm_task)
     worker.task(task_type="notify_cep", variables_to_fetch=["incidentId"])(notify_cep_task)
     worker.task(task_type="request_increased_monitoring", variables_to_fetch=["incidentId", "severity"])(request_increased_monitoring_task)
-    worker.task(task_type="print_process_ended", variables_to_fetch=["incidentId"])(print_process_ended_task)
+    worker.task(task_type="print_process_ended", variables_to_fetch=["incidentId", "fireConfirmed"])(print_process_ended_task)
     for attempt in range(1, 31):
         try:
             deployment = await client.deploy_process(BPMN_FILE)

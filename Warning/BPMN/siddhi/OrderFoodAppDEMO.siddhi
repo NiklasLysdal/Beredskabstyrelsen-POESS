@@ -4,12 +4,13 @@
    INPUT STREAMS
    ----------------------------- */
 
+/* Capture the whole JSON body, including both event and simulation. */
 @source(
     type='http',
-    receiver.url="http://0.0.0.0:7071/customer",
-    @map(type='json')
+    receiver.url="http://0.0.0.0:7071/wildfire",
+    @map(type='text', regex.A='(?s)(.*)', @attributes(body='A[1]'))
 )
-define stream CustomerStream(order_id string, action string);
+define stream WildfireStream(body string);
 
 @source(
     type='http',
@@ -27,40 +28,17 @@ define stream MiddlemanStream(
 );
 
 /* -----------------------------
-   CAMUNDA COMMAND OUTPUTS
+   CAMUNDA COMMAND OUTPUT
    ----------------------------- */
 
 @sink(
     type='http',
-    publisher.url='http://communication:5001/place_order',
+    publisher.url='http://communication:5001/wildfire',
     method='POST',
-    @map(type='json')
+    headers="'Content-Type:application/json'",
+    @map(type='text', @payload('{{body}}'))
 )
-define stream PlaceOrderOut(order_id string);
-
-@sink(
-    type='http',
-    publisher.url='http://communication:5001/receive_order',
-    method='POST',
-    @map(type='json')
-)
-define stream ReceiveOrderOut(order_id string);
-
-@sink(
-    type='http',
-    publisher.url='http://communication:5001/cancel_order',
-    method='POST',
-    @map(type='json')
-)
-define stream CancelOrderOut(order_id string);
-
-@sink(
-    type='http',
-    publisher.url='http://communication:5001/pay_order',
-    method='POST',
-    @map(type='json')
-)
-define stream PayOrderOut(order_id string);
+define stream WildfireOut(body string);
 
 /* -----------------------------
    LOGGER OUTPUT
@@ -82,44 +60,13 @@ define stream Logging(
     error string
 );
 
-define stream RoutingError(
-    order_id string,
-    error string
-);
-
 /* -----------------------------
-   CUSTOMER EVENT ROUTING
+   WILDFIRE EVENT ROUTING
    ----------------------------- */
 
-from CustomerStream[action == "PlaceOrder" and not(order_id is null)]
-select order_id
-insert into PlaceOrderOut;
-
-from CustomerStream[action == "ReceiveOrder" and not(order_id is null)]
-select order_id
-insert into ReceiveOrderOut;
-
-from CustomerStream[action == "CancelOrder" and not(order_id is null)]
-select order_id
-insert into CancelOrderOut;
-
-from CustomerStream[action == "PayOrder" and not(order_id is null)]
-select order_id
-insert into PayOrderOut;
-
-/* Invalid customer input is logged without calling Camunda. */
-from CustomerStream[order_id is null or action is null]
-select order_id, "order_id and action are required" as error
-insert into RoutingError;
-
-from CustomerStream[
-    action != "PlaceOrder" and
-    action != "ReceiveOrder" and
-    action != "CancelOrder" and
-    action != "PayOrder"
-]
-select order_id, "unsupported action" as error
-insert into RoutingError;
+from WildfireStream
+select body
+insert into WildfireOut;
 
 /* -----------------------------
    CAMUNDA CALLBACKS
@@ -133,14 +80,4 @@ select event,
        role,
        payload,
        ifThenElse(error is null, "", error) as error
-insert into Logging;
-
-from RoutingError
-select "Error" as event,
-       "UNKNOWN_CASE" as case_id,
-       order_id,
-       convert(currentTimeMillis(), "string") as timestamp,
-       "siddhi" as role,
-       "" as payload,
-       error
 insert into Logging;

@@ -27,9 +27,9 @@
         <bpmn:flowNodeRef>Activity_0zckclu</bpmn:flowNodeRef>
       </bpmn:lane>
       <bpmn:lane id="Lane_0j3d97b" name="Operator">
-        <bpmn:flowNodeRef>Activity_0yoi6zz</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Activity_07e69uo</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Gateway_12i9atm</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_0yoi6zz</bpmn:flowNodeRef>
       </bpmn:lane>
     </bpmn:laneSet>
     <bpmn:startEvent id="Event_1wfxfa0" name="Potential Wildfire Detected">
@@ -55,8 +55,7 @@
     </bpmn:endEvent>
     <bpmn:sequenceFlow id="Flow_15haivj" sourceRef="Event_1wfxfa0" targetRef="Activity_0jjg5bv" />
     <bpmn:sequenceFlow id="Flow_1iqhxgg" name="fireConfirmed = false" sourceRef="Gateway_12i9atm" targetRef="Activity_1dtmjdx">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=fireConfirmed
-=false</bpmn:conditionExpression>
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">= fireConfirmed = false</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="Flow_1jxq2zt" sourceRef="Activity_0jjg5bv" targetRef="Activity_0yoi6zz" />
     <bpmn:sequenceFlow id="Flow_0kysaqx" sourceRef="Activity_1dtmjdx" targetRef="Activity_1xcwrgn" />
@@ -85,20 +84,13 @@
       <bpmn:incoming>Flow_0kysaqx</bpmn:incoming>
       <bpmn:outgoing>Flow_1wam004</bpmn:outgoing>
     </bpmn:sendTask>
-    <bpmn:userTask id="Activity_0yoi6zz" name="Verify Fire Alert">
+    <bpmn:serviceTask id="Activity_07e69uo" name="Classify fire severity">
       <bpmn:extensionElements>
-        <zeebe:userTask />
-      </bpmn:extensionElements>
-      <bpmn:incoming>Flow_1jxq2zt</bpmn:incoming>
-      <bpmn:outgoing>Flow_1xxl8fj</bpmn:outgoing>
-    </bpmn:userTask>
-    <bpmn:userTask id="Activity_07e69uo" name="Classify fire severity">
-      <bpmn:extensionElements>
-        <zeebe:userTask />
+        <zeebe:taskDefinition type="classify_fire_severity" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_0cfdsfr</bpmn:incoming>
       <bpmn:outgoing>Flow_1g87pct</bpmn:outgoing>
-    </bpmn:userTask>
+    </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="Gateway_12i9atm" name="Fire Confirmed?">
       <bpmn:incoming>Flow_1xxl8fj</bpmn:incoming>
       <bpmn:outgoing>Flow_1iqhxgg</bpmn:outgoing>
@@ -118,6 +110,13 @@
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_1wam004</bpmn:incoming>
       <bpmn:outgoing>Flow_0ueb3gf</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Activity_0yoi6zz" name="Verify Fire Alert">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="verify_fire_alert" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1jxq2zt</bpmn:incoming>
+      <bpmn:outgoing>Flow_1xxl8fj</bpmn:outgoing>
     </bpmn:serviceTask>
     <bpmn:association id="Association_0748sjm" associationDirection="None" sourceRef="Activity_0jjg5bv" targetRef="TextAnnotation_03asf24" />
     <bpmn:association id="Association_0baee94" associationDirection="None" sourceRef="Activity_1xcwrgn" targetRef="TextAnnotation_0sr9i5y" />
@@ -166,9 +165,6 @@
       <bpmndi:BPMNShape id="Activity_042fpdw_di" bpmnElement="Activity_1xcwrgn">
         <dc:Bounds x="510" y="400" width="100" height="80" />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Activity_16doftp_di" bpmnElement="Activity_0yoi6zz">
-        <dc:Bounds x="250" y="690" width="100" height="80" />
-      </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Activity_0udzbzd_di" bpmnElement="Activity_07e69uo">
         <dc:Bounds x="510" y="690" width="100" height="80" />
       </bpmndi:BPMNShape>
@@ -188,10 +184,9 @@
         <dc:Bounds x="510" y="500" width="100" height="80" />
         <bpmndi:BPMNLabel />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNEdge id="Association_0baee94_di" bpmnElement="Association_0baee94">
-        <di:waypoint x="589" y="400" />
-        <di:waypoint x="609" y="372" />
-      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Activity_13lbeu6_di" bpmnElement="Activity_0yoi6zz">
+        <dc:Bounds x="250" y="690" width="100" height="80" />
+      </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_15haivj_di" bpmnElement="Flow_15haivj">
         <di:waypoint x="298" y="460" />
         <di:waypoint x="370" y="460" />
@@ -232,10 +227,6 @@
         <di:waypoint x="830" y="500" />
         <di:waypoint x="830" y="542" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Association_0748sjm_di" bpmnElement="Association_0748sjm">
-        <di:waypoint x="440" y="420" />
-        <di:waypoint x="462" y="377" />
-      </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_1xxl8fj_di" bpmnElement="Flow_1xxl8fj">
         <di:waypoint x="350" y="730" />
         <di:waypoint x="405" y="730" />
@@ -250,6 +241,14 @@
       <bpmndi:BPMNEdge id="Flow_0ueb3gf_di" bpmnElement="Flow_0ueb3gf">
         <di:waypoint x="560" y="580" />
         <di:waypoint x="560" y="612" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Association_0748sjm_di" bpmnElement="Association_0748sjm">
+        <di:waypoint x="440" y="420" />
+        <di:waypoint x="462" y="377" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Association_0baee94_di" bpmnElement="Association_0baee94">
+        <di:waypoint x="589" y="400" />
+        <di:waypoint x="609" y="372" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNShape id="Participant_1hrprsc_di" bpmnElement="Participant_1hrprsc" isHorizontal="true">
         <dc:Bounds x="192" y="60" width="600" height="250" />
