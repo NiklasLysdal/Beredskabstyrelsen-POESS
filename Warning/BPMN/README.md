@@ -118,6 +118,22 @@ python .\event_streams\send_stream.py .\event_streams\test_events.jsonl --dry-ru
 
 For more details, see [event_streams/README.md](event_streams/README.md).
 
+Siddhi forwards a wildfire event to BPMN only after receiving two reads with the
+same `zoneId` within two minutes. It forwards the second read and then suppresses
+further activations for that zone for two hours. The cooldown is held in memory
+and resets if Siddhi restarts.
+
+Each input is recorded by the logging service as `WildfireReceived`; qualifying
+events are also recorded as `WildfireActivated`. To watch these records while
+sending events, run:
+
+```bash
+docker compose logs -f logging-service
+```
+
+The detection ID is used as the log case ID, and the original event is stored
+in the log payload.
+
 ---
 
 ## Notes

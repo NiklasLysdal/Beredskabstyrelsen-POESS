@@ -1,0 +1,2 @@
+{"event":{"detectionId":"test-false-alarm-001","zoneId":"test-zone-false-alarm","latitude":55.6761,"longitude":12.5683,"dataMode":"TEST"},"simulation":{"fireConfirmed":false}}
+{"event":{"detectionId":"test-false-alarm-002","zoneId":"test-zone-false-alarm","latitude":55.6761,"longitude":12.5683,"dataMode":"TEST"},"simulation":{"fireConfirmed":false}}

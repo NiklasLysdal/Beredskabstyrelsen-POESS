@@ -43,6 +43,11 @@ def normalize_event_payload(data):
         except (TypeError, ValueError):
             payload_data = {"raw": payload_data}
 
+    if case_id == "UNKNOWN_CASE" and isinstance(payload_data, dict):
+        source_event = payload_data.get("event")
+        if isinstance(source_event, dict) and source_event.get("detectionId") is not None:
+            case_id = str(source_event["detectionId"])
+
     return {
         "case_id": str(case_id),
         "order_id": str(order_id) if order_id is not None else "",

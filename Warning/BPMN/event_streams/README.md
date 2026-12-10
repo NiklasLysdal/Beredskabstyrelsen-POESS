@@ -1,26 +1,30 @@
-# Event streams
+# Wildfire event streams
 
-`send_stream.py` sends events to Siddhi in the order they appear in a JSONL or JSON file.
+`send_stream.py` sends wildfire events to Siddhi at `http://localhost:7071/wildfire`.
+Each JSON or JSONL event must contain an `event` object with a non-empty
+`detectionId` and `zoneId`, and a `simulation` object with a boolean
+`fireConfirmed`. Confirmed fires also require a `severity`.
 
-Each event must contain an `order_id` and one of:
+From this directory's parent (`Warning/BPMN`), run:
 
-- `PlaceOrder`
-- `ReceiveOrder`
-- `CancelOrder`
-- `PayOrder`
-
-From the repository root, with the BPMN stack running:
-
-```powershell
-python .\BPMN\event_streams\send_stream.py .\BPMN\event_streams\test_events.jsonl
+```bash
+python3 event_streams/send_stream.py event_streams/test_confirmed_fire.jsonl
+python3 event_streams/send_stream.py event_streams/test_false_alarm.jsonl
+python3 event_streams/send_stream.py event_streams/test_single_read.jsonl
 ```
 
-Use `--delay 0` to send without pauses, or `--dry-run` to validate and print the stream without sending it:
+Siddhi activates the BPMN on the second read with the same `zoneId` within two
+minutes. The second read is forwarded; further activations for that zone are
+suppressed for two hours. This cooldown is held in memory and resets when
+Siddhi restarts. The three test files use separate `zoneId`s so you can run each
+case independently. The single-read case should not start a process.
 
-```powershell
-python .\BPMN\event_streams\send_stream.py .\BPMN\event_streams\test_events.jsonl --dry-run
+To validate the input without sending it:
+
+```bash
+python3 event_streams/send_stream.py event_streams/test_events.jsonl --dry-run
 ```
 
-The default endpoint is `http://localhost:7071/customer`. Override it with `--url` or the `SIDDHI_URL` environment variable.
-
-A `.json` file may contain the same events as one JSON array instead of one JSON object per line.
+Override the endpoint with `--url` or the `SIDDHI_URL` environment variable.
+To view received and activated event logs, run `docker compose logs -f
+logging-service` in another terminal.

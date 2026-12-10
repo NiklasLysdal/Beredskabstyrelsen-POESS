@@ -12,6 +12,13 @@
 )
 define stream WildfireStream(body string);
 
+define stream WildfireReadStream(zoneId string, body string);
+define stream QualifiedWildfireStream(zoneId string, body string);
+define stream CandidateWildfireStream(zoneId string, body string, gate string);
+define stream ActivatedWildfireStream(zoneId string, body string);
+
+define window WildfireCooldownWindow (zoneId string) time(2 hours);
+
 @source(
     type='http',
     receiver.url="http://0.0.0.0:7072/middleman",
@@ -65,8 +72,57 @@ define stream Logging(
    ----------------------------- */
 
 from WildfireStream
+select json:getString(body, '$.event.zoneId') as zoneId,
+       body
+insert into WildfireReadStream;
+
+from every first=WildfireReadStream
+    -> second=WildfireReadStream[first.zoneId == zoneId and zoneId != '']
+    within 2 min
+select second.zoneId as zoneId,
+       second.body as body
+insert into QualifiedWildfireStream;
+
+from QualifiedWildfireStream as Q
+    left outer join WildfireCooldownWindow as C
+    on Q.zoneId == C.zoneId
+select Q.zoneId as zoneId,
+       Q.body as body,
+       ifThenElse(C.zoneId == Q.zoneId, 'blocked', 'allowed') as gate
+insert into CandidateWildfireStream;
+
+from CandidateWildfireStream[gate == 'allowed']
+select zoneId,
+       body
+insert into ActivatedWildfireStream;
+
+from ActivatedWildfireStream
+select zoneId
+insert into WildfireCooldownWindow;
+
+from ActivatedWildfireStream
 select body
 insert into WildfireOut;
+
+from WildfireStream
+select 'WildfireReceived' as event,
+       '' as case_id,
+       '' as order_id,
+       '' as timestamp,
+       'siddhi' as role,
+       body as payload,
+       '' as error
+insert into Logging;
+
+from ActivatedWildfireStream
+select 'WildfireActivated' as event,
+       '' as case_id,
+       '' as order_id,
+       '' as timestamp,
+       'siddhi' as role,
+       body as payload,
+       '' as error
+insert into Logging;
 
 /* -----------------------------
    CAMUNDA CALLBACKS

@@ -67,14 +67,28 @@ async def record_false_alarm_task(incidentId):
     return {}
 
 
-async def notify_cep_task(incidentId):
-    print(f"[{incidentId}] Notify CEP of false alarm (simulated)", flush=True)
+async def notify_cep_task(incidentId, event, job: Job):
+    await asyncio.to_thread(
+        callback,
+        incidentId,
+        job.process_instance_key,
+        "FalseAlarmRecorded",
+        {"detectionId": incidentId, "zoneId": event.get("zoneId")},
+    )
+    print(f"[{incidentId}] Siddhi accepted FalseAlarmRecorded", flush=True)
     return {}
 
 
-async def request_increased_monitoring_task(incidentId, severity):
+async def request_increased_monitoring_task(incidentId, severity, event, job: Job):
+    await asyncio.to_thread(
+        callback,
+        incidentId,
+        job.process_instance_key,
+        "MonitoringRequested",
+        {"detectionId": incidentId, "zoneId": event.get("zoneId"), "severity": severity},
+    )
     print(
-        f"[{incidentId}] Request increased monitoring (simulated): severity={severity}",
+        f"[{incidentId}] Siddhi accepted MonitoringRequested (severity={severity})",
         flush=True,
     )
     return {}
@@ -184,8 +198,14 @@ async def deploy_and_work():
     )(classify_fire_severity_task)
     worker.task(task_type="register_incident", variables_to_fetch=["incidentId", "event"])(register_incident_task)
     worker.task(task_type="record_false_alarm", variables_to_fetch=["incidentId"])(record_false_alarm_task)
-    worker.task(task_type="notify_cep", variables_to_fetch=["incidentId"])(notify_cep_task)
-    worker.task(task_type="request_increased_monitoring", variables_to_fetch=["incidentId", "severity"])(request_increased_monitoring_task)
+    worker.task(
+        task_type="notify_cep",
+        variables_to_fetch=["incidentId", "event"],
+    )(notify_cep_task)
+    worker.task(
+        task_type="request_increased_monitoring",
+        variables_to_fetch=["incidentId", "severity", "event"],
+    )(request_increased_monitoring_task)
     worker.task(task_type="print_process_ended", variables_to_fetch=["incidentId", "fireConfirmed"])(print_process_ended_task)
     for attempt in range(1, 31):
         try:
