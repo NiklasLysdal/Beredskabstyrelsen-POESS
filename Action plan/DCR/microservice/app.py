@@ -19,7 +19,6 @@ class EventID(str, Enum):
     DistanceToFire = "DistanceToFire"
     DrawUnitsOnMap = "DrawUnitsOnMap"
     SetupSensors = "SetupSensors"
-    A7 = "A7" #Establish LACES.
     Humidity = "Humidity"
     InitiateDirectAttack = "InitiateDirectAttack"
     ChooseAttackMethod = "ChooseAttackMethod"
@@ -31,6 +30,7 @@ class EventID(str, Enum):
     FlameHeight = "FlameHeight"
     StopDirectAttack = "StopDirectAttack"
     StopIndirectAttack = "StopIndirectAttack"
+    DirectAttackBecomesSafe = "DirectAttackBecomesSafe"
 
 app = Flask(__name__)
 
@@ -128,4 +128,4 @@ def get_available_actions():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5001)
+    app.run(host="0.0.0.0", port=5001, threaded=False)

@@ -34,6 +34,7 @@ SUPPORTED_ACTIONS = {
     "FlameHeight",
     "StopDirectAttack",
     "StopIndirectAttack",
+    "DirectAttackBecomesSafe",
 }
 
 

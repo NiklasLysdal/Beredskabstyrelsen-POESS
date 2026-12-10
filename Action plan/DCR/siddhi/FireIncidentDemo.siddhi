@@ -61,6 +61,15 @@ define table WindBaseline(
     baseline_direction double
 );
 
+@primaryKey('incident_id')
+define table DirectAttackState(
+    incident_id string,
+    humidity int,
+    flame_height double,
+    direct_safe bool,
+    notify_safe bool
+);
+
 define stream WindWithBaseline(
     incident_id string,
     wind_direction double,
@@ -71,6 +80,26 @@ define stream WindDelta(
     incident_id string,
     wind_direction double,
     cw_diff double
+);
+
+define stream DirectAttackEval(
+    incident_id string,
+    humidity int,
+    flame_height double,
+    prev_safe bool,
+    prev_notify bool
+);
+
+define stream DirectAttackRecovered(
+    incident_id string,
+    humidity int,
+    flame_height double,
+    direct_safe bool
+);
+
+define stream HumidityInitAttempt(
+    incident_id string,
+    init_humidity int
 );
 
 define stream CepDetectedEvents(
@@ -130,9 +159,15 @@ define stream Logging(
 
 /* CEP */
 
-/* initialize sensor data such that the very next event checks threshold */
-from ActorStream[action == "SetupSensors"]
-select incident_id, 25 as humidity
+/* initialize sensor data once per incident so the first reading checks threshold */
+from ActorStream[action == "SetupSensors"] as A
+left outer join DirectAttackState as S
+    on A.incident_id == S.incident_id
+select A.incident_id, ifThenElse(S.incident_id is null, 25, -1) as init_humidity
+insert into HumidityInitAttempt;
+
+from HumidityInitAttempt[init_humidity >= 0]
+select incident_id, init_humidity as humidity
 insert into HumidityStream;
 
 /*humidity: crossing 15% threshold */
@@ -183,6 +218,65 @@ select incident_id, wind_direction as baseline_direction
 update or insert into WindBaseline
     set WindBaseline.baseline_direction = baseline_direction
     on WindBaseline.incident_id == incident_id;
+
+/* direct attack safety: correlate humidity (>= 15%) and flame height (<= 1.2 m) per incident */
+from HumidityStream as H
+left outer join DirectAttackState as S
+    on H.incident_id == S.incident_id
+select
+    H.incident_id,
+    H.humidity,
+    ifThenElse(S.incident_id is null, 0.0, S.flame_height) as flame_height,
+    ifThenElse(S.incident_id is null, true, S.direct_safe) as prev_safe,
+    ifThenElse(S.incident_id is null, false, S.notify_safe) as prev_notify
+insert into DirectAttackEval;
+
+from ActorStream[action == "FlameHeight"] as A
+left outer join DirectAttackState as S
+    on A.incident_id == S.incident_id
+select
+    A.incident_id,
+    ifThenElse(S.incident_id is null, 25, S.humidity) as humidity,
+    convert(A.value, "double") as flame_height,
+    ifThenElse(S.incident_id is null, true, S.direct_safe) as prev_safe,
+    ifThenElse(S.incident_id is null, false, S.notify_safe) as prev_notify
+insert into DirectAttackEval;
+
+/* update per-incident safety state; flag notify_safe only on unsafe -> safe transition */
+from DirectAttackEval
+select
+    incident_id,
+    humidity,
+    flame_height,
+    ifThenElse(humidity >= 15 and flame_height <= 1.2, true, false) as direct_safe,
+    ifThenElse((not(prev_safe) or prev_notify) and humidity >= 15 and flame_height <= 1.2, true, false) as notify_safe
+update or insert into DirectAttackState
+    set DirectAttackState.humidity = humidity,
+        DirectAttackState.flame_height = flame_height,
+        DirectAttackState.direct_safe = direct_safe,
+        DirectAttackState.notify_safe = notify_safe
+    on DirectAttackState.incident_id == incident_id;
+
+/* emit DirectAttackBecomesSafe strictly after DCR confirms the recovering Humidity/FlameHeight event */
+from MiddlemanStream[(event == "Humidity" or event == "FlameHeight") and (error == "" or error is null)] as M
+join DirectAttackState as S
+    on M.incident_id == S.incident_id and S.notify_safe == true
+select
+    M.incident_id,
+    S.humidity,
+    S.flame_height,
+    S.direct_safe
+insert into DirectAttackRecovered;
+
+from DirectAttackRecovered
+select incident_id, "DirectAttackBecomesSafe" as action, "" as value
+insert into CepDetectedEvents;
+
+from DirectAttackRecovered
+select incident_id, humidity, flame_height, direct_safe, false as notify_safe
+update or insert into DirectAttackState
+    set DirectAttackState.notify_safe = notify_safe
+    on DirectAttackState.incident_id == incident_id;
 
 
 /* -----------------------------
