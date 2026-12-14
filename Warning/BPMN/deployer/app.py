@@ -10,24 +10,18 @@ from flask import Flask, jsonify, request
 from pyzeebe import Job, ZeebeClient, ZeebeWorker
 
 ZEEBE_ADDRESS = os.getenv("ZEEBE_ADDRESS", "zeebe:26500")
-BPMN_FILE = os.getenv("BPMN_FILE", "/bpmn/food_order.bpmn")
+BPMN_FILE = os.getenv("BPMN_FILE", "/bpmn/wildfire_detection.bpmn")
 SIDDHI_CALLBACK_URL = os.getenv("SIDDHI_CALLBACK_URL", "http://siddhi:7072/middleman")
-CUSTOMER_PROCESS_ID = "Process_06p6nly"
+LOGGING_URL = os.getenv("LOGGING_URL", "http://logging-service:5010/log")
 
 app = Flask(__name__)
 client = None
 worker = None
 event_loop = None
-process_keys = {}
 
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
-
-
-def get_order_id(data):
-    return data.get("order_id") or data.get("event", {}).get("order_id")
-
 
 def callback(order_id, case_id, event, payload=None, error=""):
     body = {
@@ -42,109 +36,139 @@ def callback(order_id, case_id, event, payload=None, error=""):
     response = requests.post(SIDDHI_CALLBACK_URL, json=body, timeout=30)
     response.raise_for_status()
 
+async def log_activity(incident_id, job, activity, role="System", payload=None):
+    """Record successful worker activity before allowing the process to advance."""
+    body = {
+        "case_id": str(job.process_instance_key),
+        "order_id": incident_id,
+        "event_id": str(job.key),
+        "event": activity,
+        "timestamp": now_iso(),
+        "role": role,
+        "process_activity": True,
+        "payload": json.dumps({"detectionId": incident_id, **(payload or {})}),
+    }
+    response = await asyncio.to_thread(requests.post, LOGGING_URL, json=body, timeout=30)
+    response.raise_for_status()
 
-def get_case_id(order_id, supplied_case_id=None):
-    return supplied_case_id or process_keys.get(order_id, "UNKNOWN_CASE")
 
+async def verify_fire_alert_task(incidentId, simulation, job: Job):
+    confirmed = simulation["fireConfirmed"]
+    decision = "Yes" if confirmed else "No"
+    print(f"[{incidentId}] Verify Fire Alert (simulated operator)", flush=True)
+    print(f"[{incidentId}] Fire Confirmed? {decision}", flush=True)
+    await log_activity(incidentId, job, "Verify fire alert", "Operator", {"fireConfirmed": confirmed})
+    return {"fireConfirmed": confirmed}
+
+
+async def classify_fire_severity_task(incidentId, simulation, job: Job):
+    severity = simulation["severity"]
+    print(f"[{incidentId}] Classify fire severity (simulated operator): {severity}", flush=True)
+    await log_activity(incidentId, job, "Classify fire severity", "Operator", {"severity": severity})
+    return {"severity": severity}
+
+
+async def register_incident_task(incidentId, event, job: Job):
+    location = f"latitude={event['latitude']}, longitude={event['longitude']}"
+    print(f"[{incidentId}] Potential Wildfire Detected ({location})", flush=True)
+    print(f"[{incidentId}] Register Incident", flush=True)
+    await log_activity(incidentId, job, "Register incident", payload=event)
+    return {}
+
+
+async def record_false_alarm_task(incidentId, job: Job):
+    print(f"[{incidentId}] Record false alarm", flush=True)
+    await log_activity(incidentId, job, "Record false alarm")
+    return {}
+
+
+async def notify_cep_task(incidentId, event, job: Job):
+    await asyncio.to_thread(
+        callback,
+        incidentId,
+        job.process_instance_key,
+        "FalseAlarmRecorded",
+        {"detectionId": incidentId, "zoneId": event["zoneId"]},
+    )
+    print(f"[{incidentId}] Siddhi accepted FalseAlarmRecorded", flush=True)
+    await log_activity(incidentId, job, "Notify CEP of false alarm", payload={"zoneId": event["zoneId"]})
+    return {}
+
+
+async def request_increased_monitoring_task(incidentId, severity, event, job: Job):
+    await asyncio.to_thread(
+        callback,
+        incidentId,
+        job.process_instance_key,
+        "MonitoringRequested",
+        {"detectionId": incidentId, "zoneId": event["zoneId"], "severity": severity},
+    )
+    print(
+        f"[{incidentId}] Siddhi accepted MonitoringRequested (severity={severity})",
+        flush=True,
+    )
+    await log_activity(
+        incidentId, job, "Request increased monitoring",
+        payload={"zoneId": event["zoneId"], "severity": severity},
+    )
+    return {}
+
+
+async def print_process_ended_task(incidentId, fireConfirmed):
+    outcome = "Incident verified" if fireConfirmed else "Incident rejected"
+    print(f"[{incidentId}] Process outcome: {outcome}", flush=True)
+    return {}
 
 def run_async(coroutine):
-    if event_loop is None:
-        raise RuntimeError("Communication adapter is not ready")
     future = asyncio.run_coroutine_threadsafe(coroutine, event_loop)
     return future.result(timeout=30)
 
 
 async def publish_message(name, order_id, variables):
     await client.publish_message(name, str(order_id), variables)
+    
+@app.post("/wildfire")
+def receive_wildfire():
+    data = request.get_json()
+    event = data["event"]
+    simulation = data["simulation"]
+    detection_id = event["detectionId"]
 
-
-@app.post("/place_order")
-def place_order():
-    data = request.get_json(force=True)
-    order_id = get_order_id(data)
-    if not order_id:
-        return jsonify({"error": "order_id is required"}), 400
-
-    process_key = run_async(client.run_process(
-        CUSTOMER_PROCESS_ID,
-        variables={"orderId": order_id},
+    run_async(publish_message(
+        "PotentialWildfireDetected",
+        detection_id,
+        {
+            "incidentId": detection_id,
+            "event": event,
+            "simulation": simulation,
+        },
     ))
-    process_keys[order_id] = process_key
-    callback(order_id, process_key, "PlaceOrder", {"processInstanceKey": process_key})
-    return jsonify({"status": "accepted", "case_id": str(process_key)})
-
-
-@app.post("/cancel_order")
-def cancel_order():
-    data = request.get_json(force=True)
-    order_id = get_order_id(data)
-    if not order_id:
-        return jsonify({"error": "order_id is required"}), 400
-    case_id = get_case_id(order_id, data.get("case_id"))
-    run_async(publish_message("OrderCancelled", order_id, {"orderId": order_id, "caseId": case_id}))
-    return jsonify({"status": "accepted"})
-
-
-@app.post("/receive_order")
-def receive_order():
-    data = request.get_json(force=True)
-    order_id = get_order_id(data)
-    if not order_id:
-        return jsonify({"error": "order_id is required"}), 400
-    case_id = get_case_id(order_id, data.get("case_id"))
-    run_async(publish_message("FoodReceived", order_id, {"orderId": order_id, "caseId": case_id}))
-    return jsonify({"status": "accepted"})
-
-
-@app.post("/pay_order")
-def pay_order():
-    data = request.get_json(force=True)
-    order_id = get_order_id(data)
-    if not order_id:
-        return jsonify({"error": "order_id is required"}), 400
-    return jsonify({"status": "accepted"})
-
-
-async def place_order_task(orderId, job: Job):
-    variables = {"orderId": orderId, "caseId": job.process_instance_key}
-    order_id = orderId
-    await publish_message("OrderCreated", order_id, variables)
-    return variables
-
-
-async def make_order_task(orderId, caseId=None, job: Job = None):
-    return {"orderId": orderId, "caseId": caseId} if caseId else {"orderId": orderId}
-
-
-async def cancel_order_task(orderId, caseId, job: Job):
-    variables = {"orderId": orderId, "caseId": caseId}
-    callback(orderId, caseId, "CancelOrder", variables)
-    return variables
-
-
-async def send_food_task(orderId, caseId=None, job: Job = None):
-    variables = {"orderId": orderId, "caseId": caseId} if caseId else {"orderId": orderId}
-    await publish_message("FoodReceived", orderId, variables)
-    callback(orderId, caseId, "ReceiveOrder", variables)
-    return variables
-
-
-async def request_payment_task(orderId, caseId=None, job: Job = None):
-    variables = {"orderId": orderId, "caseId": caseId} if caseId else {"orderId": orderId}
-    callback(orderId, caseId, "PayOrder", variables)
-    return variables
-
+    return jsonify({"status": "accepted", "detectionId": detection_id}), 202
 
 async def deploy_and_work():
     global client, worker
     channel = grpc.aio.insecure_channel(ZEEBE_ADDRESS)
     client = ZeebeClient(grpc_channel=channel)
     worker = ZeebeWorker(grpc_channel=channel)
-    worker.task(task_type="place-order", variables_to_fetch=["orderId"])(place_order_task)
-    worker.task(task_type="make-order", variables_to_fetch=["orderId", "caseId"])(make_order_task)
-    worker.task(task_type="cancel-order", variables_to_fetch=["orderId", "caseId"])(cancel_order_task)
-    worker.task(task_type="send-food", variables_to_fetch=["orderId", "caseId"])(send_food_task)
-    worker.task(task_type="request-payment", variables_to_fetch=["orderId", "caseId"])(request_payment_task)
+    worker.task(
+        task_type="verify_fire_alert",
+        variables_to_fetch=["incidentId", "simulation"],
+    )(verify_fire_alert_task)
+    worker.task(
+        task_type="classify_fire_severity",
+        variables_to_fetch=["incidentId", "simulation"],
+    )(classify_fire_severity_task)
+    worker.task(task_type="register_incident", variables_to_fetch=["incidentId", "event"])(register_incident_task)
+    worker.task(task_type="record_false_alarm", variables_to_fetch=["incidentId"])(record_false_alarm_task)
+    worker.task(
+        task_type="notify_cep",
+        variables_to_fetch=["incidentId", "event"],
+    )(notify_cep_task)
+    worker.task(
+        task_type="request_increased_monitoring",
+        variables_to_fetch=["incidentId", "severity", "event"],
+    )(request_increased_monitoring_task)
+    worker.task(task_type="print_process_ended", variables_to_fetch=["incidentId", "fireConfirmed"])(print_process_ended_task)
     for attempt in range(1, 31):
         try:
             deployment = await client.deploy_process(BPMN_FILE)
