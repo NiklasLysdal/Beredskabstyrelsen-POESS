@@ -1,6 +1,6 @@
-# BPMN Order Processing Demo
+# Wildfire Warning — BPMN
 
-This folder contains the BPMN-based implementation of the project. It demonstrates how process logic can be modeled and orchestrated using Camunda Zeebe together with a Siddhi event-processing layer and Python-based integration services.
+This folder contains the wildfire warning process, implemented with Camunda Zeebe, Siddhi and a Python communication service.
 
 The setup is intentionally lightweight and acts as a foundation for extension into more advanced process-driven systems.
 
@@ -23,7 +23,7 @@ This gives a full example of a process-centric system where workflow execution a
 ## Architecture
 
 ```text
-Customer / Test Event Stream
+Wildfire Test Event Stream
           |
           v
       Siddhi Runtime
@@ -53,7 +53,7 @@ This component acts as the main interface between the event-driven layer and the
 ### Siddhi runtime
 Location: `BPMN/siddhi`
 
-Siddhi is used for stream-based processing and orchestration logic. It can receive incoming events, validate or route them, and connect to the workflow engine.
+`siddhi/WildfireWarning.siddhi` receives wildfire readings, matches observations from the same zone and forwards qualifying alerts to the workflow engine. Its application name is `WildfireWarning`.
 
 ### Logging service
 Location: `BPMN/logging_service`
@@ -109,14 +109,10 @@ Example:
 ```powershell
 python .\event_streams\send_stream.py .\event_streams\test_events.jsonl
 ```
-
-You can also validate the payload without sending it:
-
-```powershell
-python .\event_streams\send_stream.py .\event_streams\test_events.jsonl --dry-run
-```
-
 For more details, see [event_streams/README.md](event_streams/README.md).
+
+The scripts use the event format in the fixture files directly, without custom
+field or type validation. `--dry-run` prints the events without sending them.
 
 Siddhi forwards a wildfire event to BPMN only after receiving two reads with the
 same `zoneId` within two minutes. It forwards the second read and then suppresses
@@ -128,12 +124,8 @@ events are also recorded as `WildfireActivated`. To watch these records while
 sending events, run:
 
 ```bash
-docker compose logs -f logging-service
+docker compose logs -f communication
 ```
-
-The detection ID is used as the log case ID, and the original event is stored
-in the log payload.
-
 ---
 
 ## Notes
@@ -141,3 +133,6 @@ in the log payload.
 This BPMN example is meant to serve as a starter project. It is intentionally simple so you can extend the process logic, event models, and integration points for your own implementation.
 
 For the DCR implementation, see [../DCR/README.md](../DCR/README.md).
+
+
+Process executions can be inspected in Camunda Operate, available locally at \url{http://localhost:8081}.

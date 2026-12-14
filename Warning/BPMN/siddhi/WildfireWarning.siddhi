@@ -1,4 +1,4 @@
-@App:name("OrderFoodAppDEMO")
+@App:name("WildfireWarning")
 
 /* -----------------------------
    INPUT STREAMS
@@ -77,7 +77,7 @@ select json:getString(body, '$.event.zoneId') as zoneId,
 insert into WildfireReadStream;
 
 from every first=WildfireReadStream
-    -> second=WildfireReadStream[first.zoneId == zoneId and zoneId != '']
+    -> second=WildfireReadStream[first.zoneId == zoneId]
     within 2 min
 select second.zoneId as zoneId,
        second.body as body
@@ -135,5 +135,5 @@ select event,
        timestamp,
        role,
        payload,
-       ifThenElse(error is null, "", error) as error
+       error
 insert into Logging;

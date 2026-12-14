@@ -12,13 +12,12 @@ from pyzeebe import Job, ZeebeClient, ZeebeWorker
 ZEEBE_ADDRESS = os.getenv("ZEEBE_ADDRESS", "zeebe:26500")
 BPMN_FILE = os.getenv("BPMN_FILE", "/bpmn/wildfire_detection.bpmn")
 SIDDHI_CALLBACK_URL = os.getenv("SIDDHI_CALLBACK_URL", "http://siddhi:7072/middleman")
-CUSTOMER_PROCESS_ID = "Process_06p6nly"
+LOGGING_URL = os.getenv("LOGGING_URL", "http://logging-service:5010/log")
 
 app = Flask(__name__)
 client = None
 worker = None
 event_loop = None
-process_keys = {}
 
 
 def now_iso():
@@ -37,33 +36,49 @@ def callback(order_id, case_id, event, payload=None, error=""):
     response = requests.post(SIDDHI_CALLBACK_URL, json=body, timeout=30)
     response.raise_for_status()
 
-async def verify_fire_alert_task(incidentId, simulation):
+async def log_activity(incident_id, job, activity, role="System", payload=None):
+    """Record successful worker activity before allowing the process to advance."""
+    body = {
+        "case_id": str(job.process_instance_key),
+        "order_id": incident_id,
+        "event_id": str(job.key),
+        "event": activity,
+        "timestamp": now_iso(),
+        "role": role,
+        "process_activity": True,
+        "payload": json.dumps({"detectionId": incident_id, **(payload or {})}),
+    }
+    response = await asyncio.to_thread(requests.post, LOGGING_URL, json=body, timeout=30)
+    response.raise_for_status()
+
+
+async def verify_fire_alert_task(incidentId, simulation, job: Job):
     confirmed = simulation["fireConfirmed"]
     decision = "Yes" if confirmed else "No"
     print(f"[{incidentId}] Verify Fire Alert (simulated operator)", flush=True)
     print(f"[{incidentId}] Fire Confirmed? {decision}", flush=True)
+    await log_activity(incidentId, job, "Verify fire alert", "Operator", {"fireConfirmed": confirmed})
     return {"fireConfirmed": confirmed}
 
 
-async def classify_fire_severity_task(incidentId, simulation):
+async def classify_fire_severity_task(incidentId, simulation, job: Job):
     severity = simulation["severity"]
     print(f"[{incidentId}] Classify fire severity (simulated operator): {severity}", flush=True)
+    await log_activity(incidentId, job, "Classify fire severity", "Operator", {"severity": severity})
     return {"severity": severity}
 
 
-async def register_incident_task(incidentId, event):
-    latitude = event.get("latitude")
-    longitude = event.get("longitude")
-    location = "location unavailable"
-    if latitude is not None and longitude is not None:
-        location = f"latitude={latitude}, longitude={longitude}"
+async def register_incident_task(incidentId, event, job: Job):
+    location = f"latitude={event['latitude']}, longitude={event['longitude']}"
     print(f"[{incidentId}] Potential Wildfire Detected ({location})", flush=True)
     print(f"[{incidentId}] Register Incident", flush=True)
+    await log_activity(incidentId, job, "Register incident", payload=event)
     return {}
 
 
-async def record_false_alarm_task(incidentId):
+async def record_false_alarm_task(incidentId, job: Job):
     print(f"[{incidentId}] Record false alarm", flush=True)
+    await log_activity(incidentId, job, "Record false alarm")
     return {}
 
 
@@ -73,9 +88,10 @@ async def notify_cep_task(incidentId, event, job: Job):
         incidentId,
         job.process_instance_key,
         "FalseAlarmRecorded",
-        {"detectionId": incidentId, "zoneId": event.get("zoneId")},
+        {"detectionId": incidentId, "zoneId": event["zoneId"]},
     )
     print(f"[{incidentId}] Siddhi accepted FalseAlarmRecorded", flush=True)
+    await log_activity(incidentId, job, "Notify CEP of false alarm", payload={"zoneId": event["zoneId"]})
     return {}
 
 
@@ -85,11 +101,15 @@ async def request_increased_monitoring_task(incidentId, severity, event, job: Jo
         incidentId,
         job.process_instance_key,
         "MonitoringRequested",
-        {"detectionId": incidentId, "zoneId": event.get("zoneId"), "severity": severity},
+        {"detectionId": incidentId, "zoneId": event["zoneId"], "severity": severity},
     )
     print(
         f"[{incidentId}] Siddhi accepted MonitoringRequested (severity={severity})",
         flush=True,
+    )
+    await log_activity(
+        incidentId, job, "Request increased monitoring",
+        payload={"zoneId": event["zoneId"], "severity": severity},
     )
     return {}
 
@@ -100,8 +120,6 @@ async def print_process_ended_task(incidentId, fireConfirmed):
     return {}
 
 def run_async(coroutine):
-    if event_loop is None:
-        raise RuntimeError("Communication adapter is not ready")
     future = asyncio.run_coroutine_threadsafe(coroutine, event_loop)
     return future.result(timeout=30)
 
@@ -111,26 +129,10 @@ async def publish_message(name, order_id, variables):
     
 @app.post("/wildfire")
 def receive_wildfire():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify({"error": "A JSON object is required"}), 400
-
-    event = data.get("event")
-    simulation = data.get("simulation")
-    if not isinstance(event, dict) or not isinstance(simulation, dict):
-        return jsonify({"error": "event and simulation objects are required"}), 400
-
-    detection_id = event.get("detectionId")
-    if not isinstance(detection_id, str) or not detection_id.strip():
-        return jsonify({"error": "event.detectionId is required"}), 400
-
-    confirmed = simulation.get("fireConfirmed")
-    if not isinstance(confirmed, bool):
-        return jsonify({"error": "simulation.fireConfirmed must be a boolean"}), 400
-
-    severity = simulation.get("severity")
-    if confirmed and (not isinstance(severity, str) or not severity.strip()):
-        return jsonify({"error": "simulation.severity is required for confirmed fires"}), 400
+    data = request.get_json()
+    event = data["event"]
+    simulation = data["simulation"]
+    detection_id = event["detectionId"]
 
     run_async(publish_message(
         "PotentialWildfireDetected",
@@ -142,46 +144,6 @@ def receive_wildfire():
         },
     ))
     return jsonify({"status": "accepted", "detectionId": detection_id}), 202
-
-@app.post("/place_order")
-def place_order():
-    data = request.get_json(force=True)
-    order_id = get_order_id(data)
-    if not order_id:
-        return jsonify({"error": "order_id is required"}), 400
-
-    process_key = run_async(client.run_process(
-        CUSTOMER_PROCESS_ID,
-        variables={"orderId": order_id},
-    ))
-    process_keys[order_id] = process_key
-    callback(order_id, process_key, "PlaceOrder", {"processInstanceKey": process_key})
-    return jsonify({"status": "accepted", "case_id": str(process_key)})
-
-def cancel_order():
-    data = request.get_json(force=True)
-    order_id = get_order_id(data)
-    if not order_id:
-        return jsonify({"error": "order_id is required"}), 400
-    case_id = get_case_id(order_id, data.get("case_id"))
-    run_async(publish_message("OrderCancelled", order_id, {"orderId": order_id, "caseId": case_id}))
-    return jsonify({"status": "accepted"})
-
-def receive_order():
-    data = request.get_json(force=True)
-    order_id = get_order_id(data)
-    if not order_id:
-        return jsonify({"error": "order_id is required"}), 400
-    case_id = get_case_id(order_id, data.get("case_id"))
-    run_async(publish_message("FoodReceived", order_id, {"orderId": order_id, "caseId": case_id}))
-    return jsonify({"status": "accepted"})
-
-def pay_order():
-    data = request.get_json(force=True)
-    order_id = get_order_id(data)
-    if not order_id:
-        return jsonify({"error": "order_id is required"}), 400
-    return jsonify({"status": "accepted"})
 
 async def deploy_and_work():
     global client, worker

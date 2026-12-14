@@ -18,13 +18,3 @@ minutes. The second read is forwarded; further activations for that zone are
 suppressed for two hours. This cooldown is held in memory and resets when
 Siddhi restarts. The three test files use separate `zoneId`s so you can run each
 case independently. The single-read case should not start a process.
-
-To validate the input without sending it:
-
-```bash
-python3 event_streams/send_stream.py event_streams/test_events.jsonl --dry-run
-```
-
-Override the endpoint with `--url` or the `SIDDHI_URL` environment variable.
-To view received and activated event logs, run `docker compose logs -f
-logging-service` in another terminal.
